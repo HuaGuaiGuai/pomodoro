@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pomodoro</title>
+<style>
+  :root {
+    --bg: #FBF7F2;
+    --text: #3D2E27;
+    --muted: #B8A99A;
+    --work: #C8674E;
+    --short-break: #7BA582;
+    --long-break: #5B8C9E;
+    --ring-track: #EBE2D8;
+    --btn-bg: #F0E8DE;
+    --btn-hover: #E5D9CC;
+    --work-shadow: rgba(200, 103, 78, 0.25);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    display: flex; justify-content: center; align-items: center;
+    min-height: 100vh;
+    background: var(--bg);
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
+    user-select: none; -webkit-user-select: none;
+  }
+
+  .container {
+    display: flex; flex-direction: column; align-items: center;
+    gap: 28px;
+  }
+
+  .mode {
+    font-size: 14px; font-weight: 600; letter-spacing: 0.25em;
+    text-transform: uppercase; color: var(--accent);
+    transition: color 0.4s;
+  }
+
+  .ring-wrap {
+    position: relative; width: 320px; height: 320px;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  .ring-wrap svg {
+    position: absolute; width: 100%; height: 100%;
+    transform: rotate(-90deg);
+  }
+
+  .ring-bg {
+    fill: none; stroke: var(--ring-track); stroke-width: 6;
+  }
+
+  .ring-progress {
+    fill: none; stroke: var(--accent); stroke-width: 6;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.4s linear, stroke 0.4s;
+  }
+
+  .shadow-glow {
+    position: absolute; width: 280px; height: 280px; border-radius: 50%;
+    filter: blur(60px); opacity: 0.1;
+    background: var(--accent);
+    transition: background 0.4s;
+  }
+
+  .time {
+    font-size: 76px; font-weight: 700; font-variant-numeric: tabular-nums;
+    color: var(--text); letter-spacing: 2px;
+    transition: transform 0.15s;
+  }
+
+  .time.pulse { transform: scale(1.04); }
+
+  .dots {
+    display: flex; gap: 12px;
+  }
+
+  .dot {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--ring-track); transition: background 0.3s, transform 0.3s;
+  }
+  .dot.filled { background: var(--work); transform: scale(1.1); }
+
+  .buttons {
+    display: flex; gap: 12px;
+  }
+
+  button {
+    font-family: inherit; font-size: 14px; font-weight: 600;
+    padding: 10px 28px; border: none; border-radius: 30px;
+    background: var(--btn-bg); color: var(--text);
+    cursor: pointer; letter-spacing: 0.5px;
+    transition: background 0.2s, transform 0.1s, box-shadow 0.2s;
+  }
+  button:hover { background: var(--btn-hover); }
+  button:active { transform: scale(0.96); }
+
+  .btn-primary {
+    background: var(--accent); color: #fff;
+    padding: 10px 40px; font-size: 15px;
+    box-shadow: 0 4px 20px var(--accent-shadow);
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+
+  .shortcuts {
+    font-size: 11px; color: var(--muted); letter-spacing: 0.5px;
+    opacity: 0; transition: opacity 0.3s;
+  }
+  body:hover .shortcuts { opacity: 1; }
+
+  /* Mode accent assignments */
+  body[data-mode="work"] {
+    --accent: var(--work);
+    --accent-hover: #D4755C;
+    --accent-shadow: var(--work-shadow);
+  }
+  body[data-mode="short-break"] {
+    --accent: var(--short-break);
+    --accent-hover: #8CB894;
+    --accent-shadow: rgba(123, 165, 130, 0.25);
+  }
+  body[data-mode="long-break"] {
+    --accent: var(--long-break);
+    --accent-hover: #6C9FB1;
+    --accent-shadow: rgba(91, 140, 158, 0.25);
+  }
+
+  @keyframes notify-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.06); }
+  }
+  .notify { animation: notify-pulse 0.5s ease-in-out 3; }
+</style>
+</head>
+<body data-mode="work">
+
+<div class="container">
+  <div class="mode" id="mode">Focus</div>
+
+  <div class="ring-wrap">
+    <div class="shadow-glow"></div>
+    <svg viewBox="0 0 200 200">
+      <circle class="ring-bg" cx="100" cy="100" r="90"/>
+      <circle class="ring-progress" id="ring" cx="100" cy="100" r="90"
+              stroke-dasharray="565.4867" stroke-dashoffset="0"/>
+    </svg>
+    <div class="time" id="time">25:00</div>
+  </div>
+
+  <div class="dots" id="dots">
+    <span class="dot"></span>
+    <span class="dot"></span>
+    <span class="dot"></span>
+    <span class="dot"></span>
+  </div>
+
+  <div class="buttons">
+    <button class="btn-primary" id="btnToggle" onclick="timer.toggle()">Start</button>
+    <button onclick="timer.skip()">Skip</button>
+    <button onclick="timer.reset()">Reset</button>
+  </div>
+
+  <div class="shortcuts">Space = Start/Pause &nbsp;|&nbsp; S = Skip &nbsp;|&nbsp; R = Reset</div>
+</div>
+
+<script>
+class PomodoroTimer {
+  WORK = 25 * 60;
+  SHORT_BREAK = 5 * 60;
+  LONG_BREAK = 15 * 60;
+  SESSIONS_BEFORE_LONG = 4;
+  CIRC = 2 * Math.PI * 90; // ring circumference (r=90 in 200×200 viewBox)
+
+  constructor() {
+    this.isWork = true;
+    this.isLongBreak = false;
+    this.remaining = this.WORK;
+    this.total = this.WORK;
+    this.running = false;
+    this.completed = 0;
+    this.startTimestamp = null;
+    this.elapsedBeforePause = 0;
+    this._interval = null;
+    this._wasPulsing = false;
+
+    this.$time = document.getElementById('time');
+    this.$mode = document.getElementById('mode');
+    this.$ring = document.getElementById('ring');
+    this.$dots = document.getElementById('dots');
+    this.$btn = document.getElementById('btnToggle');
+
+    this._updateDisplay();
+    this._animateRing();
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') { e.preventDefault(); this.toggle(); }
+      if (e.code === 'KeyR') { this.reset(); }
+      if (e.code === 'KeyS') { this.skip(); }
+    });
+  }
+
+  // ── mode label (single source of truth) ──────────────────
+
+  get _modeLabel() {
+    if (this.isWork) return 'Focus';
+    return this.isLongBreak ? 'Long Break' : 'Break';
+  }
+
+  // ── ring transition helper ───────────────────────────────
+
+  _setRingTransition(on) {
+    this.$ring.style.transition = on
+      ? 'stroke-dashoffset 0.4s linear, stroke 0.4s' : 'none';
+  }
+
+  _animateRing() {
+    this._setRingTransition(false);
+    requestAnimationFrame(() => this._setRingTransition(true));
+  }
+
+  // ── timer controls ───────────────────────────────────────
+
+  toggle() {
+    this.running ? this._pause() : this._start();
+  }
+
+  _start() {
+    this.running = true;
+    this.startTimestamp = Date.now();
+    this.$btn.textContent = 'Pause';
+    this._tick();
+  }
+
+  _stop() {
+    this.running = false;
+    this.$btn.textContent = 'Start';
+    if (this._interval) { clearTimeout(this._interval); this._interval = null; }
+  }
+
+  _pause() {
+    this.elapsedBeforePause += Date.now() - this.startTimestamp;
+    this._stop();
+  }
+
+  reset() {
+    this._pause();
+    this.isWork = true;
+    this.isLongBreak = false;
+    this.completed = 0;
+    this.remaining = this.WORK;
+    this.total = this.WORK;
+    this.elapsedBeforePause = 0;
+    this._wasPulsing = false;
+    this._updateModeUI();
+    this._updateDisplay();
+    this._drawDots();
+    this._animateRing();
+  }
+
+  skip() {
+    this._pause();
+    this._finish();
+  }
+
+  // ── timer engine ─────────────────────────────────────────
+
+  _tick() {
+    if (!this.running) return;
+    const elapsed = this.elapsedBeforePause + (Date.now() - this.startTimestamp);
+    this.remaining = Math.max(0, this.total - Math.floor(elapsed / 1000));
+    this._updateDisplay();
+
+    const shouldPulse = this.remaining <= 5 && this.remaining > 0;
+    if (shouldPulse !== this._wasPulsing) {
+      this._wasPulsing = shouldPulse;
+      this.$time.classList.toggle('pulse', shouldPulse);
+    }
+
+    if (this.remaining > 0) {
+      this._interval = setTimeout(() => this._tick(), 1000);
+    } else {
+      this._finish();
+    }
+  }
+
+  _finish() {
+    this._stop();
+    this._notify();
+    if (this.isWork) this.completed++;
+    this._switchMode();
+    this.elapsedBeforePause = 0;
+    this._wasPulsing = false;
+    this._updateModeUI();
+    this._updateDisplay();
+    this._drawDots();
+    this.$time.classList.remove('pulse');
+    this.$time.classList.add('notify');
+    setTimeout(() => this.$time.classList.remove('notify'), 1500);
+    this._animateRing();
+  }
+
+  // ── mode switching ───────────────────────────────────────
+
+  _switchMode() {
+    if (this.isWork) {
+      const isLong = this.completed > 0 && this.completed % this.SESSIONS_BEFORE_LONG === 0;
+      this.remaining = isLong ? this.LONG_BREAK : this.SHORT_BREAK;
+      this.total = isLong ? this.LONG_BREAK : this.SHORT_BREAK;
+      this.isLongBreak = isLong;
+      this.isWork = false;
+    } else {
+      this.remaining = this.WORK;
+      this.total = this.WORK;
+      this.isLongBreak = false;
+      this.isWork = true;
+    }
+  }
+
+  _updateModeUI() {
+    const mode = this.isWork ? 'work'
+      : this.isLongBreak ? 'long-break' : 'short-break';
+    document.body.dataset.mode = mode;
+    this.$mode.textContent = this._modeLabel;
+    document.title = `${this.$time.textContent} - ${this._modeLabel}`;
+  }
+
+  // ── display ──────────────────────────────────────────────
+
+  _updateDisplay() {
+    const m = Math.floor(this.remaining / 60);
+    const s = this.remaining % 60;
+    this.$time.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    document.title = `${this.$time.textContent} - ${this._modeLabel}`;
+
+    const progress = this.total > 0 ? (this.total - this.remaining) / this.total : 0;
+    this.$ring.style.strokeDashoffset = this.CIRC * (1 - progress);
+  }
+
+  _drawDots() {
+    const done = this.completed % this.SESSIONS_BEFORE_LONG;
+    const dots = this.$dots.children;
+    for (let i = 0; i < dots.length; i++) {
+      dots[i].classList.toggle('filled', i < done);
+    }
+  }
+
+  // ── notification ─────────────────────────────────────────
+
+  _notify() {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const title = this.isWork ? 'Break Time!' : 'Focus Time!';
+      const body = this.isWork ? 'Take a break ☕' : 'Back to work 💪';
+      new Notification(title, { body, silent: false });
+    }
+
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [880, 1100].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.2, ctx.currentTime + i * 0.15);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.15 + 0.4);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + i * 0.15);
+        osc.stop(ctx.currentTime + i * 0.15 + 0.4);
+      });
+    } catch (_) {}
+  }
+}
+
+document.addEventListener('click', () => {
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
+}, { once: true });
+
+const timer = new PomodoroTimer();
+</script>
+</body>
+</html>
